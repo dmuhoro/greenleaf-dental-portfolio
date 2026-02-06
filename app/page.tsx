@@ -8,12 +8,13 @@ export const dynamic = 'force-dynamic'
 
 export default function Home() {
   const [formData, setFormData] = useState({
-    full_name: '',
-    phone: '',
-    email: '',
-    service: 'General Checkup',
-    preferred_date: ''
-  })
+  full_name: '',
+  phone: '',
+  email: '',
+  service: 'General Checkup',
+  preferred_date: ''
+})
+const [painLevel, setPainLevel] = useState(5)  // 👈 ADD THIS LINE
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [message, setMessage] = useState('')
   const [mounted, setMounted] = useState(false)
@@ -61,9 +62,16 @@ export default function Home() {
     }
 
     try {
-      const { data, error } = await supabaseClient  // ✅ FIXED: Add 'data,'
-        .from('leads')
-        .insert([formData])
+      const submitData = {
+  ...formData,
+  painLevel,  // 👈 ADD
+  priority: painLevel >= 8 ? 'RED' : painLevel >= 5 ? 'YELLOW' : 'GREEN'  // 👈 ADD
+}
+
+const { data, error } = await supabaseClient
+  .from('leads')
+  .insert([submitData])
+
 
          console.log('📥 Result:', { data, error })   // ✅ 3rd log HERE - NO RED ERROR
 
@@ -312,6 +320,35 @@ export default function Home() {
                   className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
                 />
               </div>
+              {/* 👇 PAIN SCALE - ADD ENTIRE BLOCK HERE 👇 */}
+  <div className="space-y-3 p-4 bg-gradient-to-r from-red-50 to-yellow-50 rounded-xl mb-6 border-2 border-gray-200">
+  <label className="block text-sm font-semibold text-gray-800 mb-3 flex items-center">
+    😷 How bad is the pain? (Helps Dr. Mugo prioritize emergencies)
+  </label>
+  <input 
+    type="range" 
+    min="1" max="10" 
+    value={painLevel}
+    onChange={(e) => setPainLevel(Number(e.target.value))}
+    className="w-full h-3 bg-gray-200 rounded-lg cursor-pointer accent-red-500 hover:accent-red-600 transition-all"
+  />
+  <div className="flex justify-between text-sm text-gray-600 mt-1">
+    <span>1 - Mild 😊</span>
+    <span className="font-bold text-xl">{painLevel}/10</span>
+    <span>10 - Emergency 😰</span>
+  </div>
+  
+  {/* PRIORITY BADGE */}
+  <div className={`mt-3 p-3 rounded-full text-center font-bold text-sm shadow-md ${
+    painLevel >= 8 ? 'bg-red-100 text-red-800 border-4 border-red-400' :
+    painLevel >= 5 ? 'bg-yellow-100 text-yellow-800 border-4 border-yellow-400' :
+    'bg-green-100 text-green-800 border-4 border-green-400'
+  }`}>
+    {painLevel >= 8 ? '🔴 EMERGENCY - Call IMMEDIATELY' : 
+     painLevel >= 5 ? '🟡 URGENT - Call Today' : '🟢 ROUTINE - Next Week'}
+  </div>
+</div>
+{/* 👆 END PAIN SCALE BLOCK 👆 */}
 
               <button
                 type="submit"
