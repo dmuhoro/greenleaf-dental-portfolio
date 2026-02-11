@@ -1,0 +1,4 @@
+{
+  "vercel.env": true,
+  "terminal.integrated.defaultProfile.linux": "zsh"
+}
