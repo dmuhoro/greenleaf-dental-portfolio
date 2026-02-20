@@ -1,57 +1,61 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { createClient } from '@supabase/supabase-js'
 
-// ✅ TYPE DEFINITIONS - FIXES ALL ERRORS
+type LeadStatus = 'new' | 'contacted' | 'scheduled' | 'arrived' | 'no_show' | 'cancelled' | 'completed'
+
 interface Lead {
   id: string
   full_name: string
   phone: string
-  email: string
+  email: string | null
   service: string
-  preferred_date: string
+  preferred_date: string | null
   painLevel: number
   priority: 'RED' | 'YELLOW' | 'GREEN'
+  status?: LeadStatus
+  source?: 'web' | 'reception'
+  notes?: string | null
   created_at: string
+}
+
+const statusOptions: LeadStatus[] = ['new', 'contacted', 'scheduled', 'arrived', 'no_show', 'cancelled', 'completed']
+const statusLabel: Record<LeadStatus, string> = {
+  new: 'New',
+  contacted: 'Contacted',
+  scheduled: 'Scheduled',
+  arrived: 'Arrived',
+  no_show: 'No Show',
+  cancelled: 'Cancelled',
+  completed: 'Completed',
 }
 
 export default function Dashboard() {
   const [leads, setLeads] = useState<Lead[]>([])
   const [loading, setLoading] = useState(true)
-  const [supabaseClient, setSupabaseClient] = useState<any>(null)
   const [mounted, setMounted] = useState(false)
-
-  useEffect(() => {
-    const initSupabase = async () => {
-      if (typeof window === 'undefined') return
-      const { createClient } = await import('@supabase/supabase-js')
-      const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
-      const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-      
-      const client = createClient(supabaseUrl, supabaseKey)
-      setSupabaseClient(client)  // ✅ FIXED: Proper type assignment
-    }
-    initSupabase()
-  }, [])
+  const [updatingId, setUpdatingId] = useState<string | null>(null)
+  const [query, setQuery] = useState('')
+  const [statusFilter, setStatusFilter] = useState<'all' | LeadStatus>('all')
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'web' | 'reception'>('all')
+  const [priorityFilter, setPriorityFilter] = useState<'all' | 'RED' | 'YELLOW' | 'GREEN'>('all')
 
   useEffect(() => {
     setMounted(true)
   }, [])
 
   useEffect(() => {
-    if (!supabaseClient || !mounted) return
+    if (!mounted) return
 
     const fetchLeads = async () => {
       try {
-        const { data, error } = await (supabaseClient as any).from('leads')
-          .select('*')
-          .order('created_at', { ascending: false })
-        
-        if (error) throw error
-        setLeads((data || []) as Lead[])  // ✅ FIXED: Type assertion
-      } catch (error) {
-        console.error('Error fetching leads:', error)
+        const response = await fetch('/api/leads', { cache: 'no-store' })
+        const payload = await response.json()
+        if (!response.ok) {
+          throw new Error(payload.error ?? 'Failed to fetch leads')
+        }
+        setLeads((payload.data || []) as Lead[])
+      } catch {
       } finally {
         setLoading(false)
       }
@@ -60,11 +64,10 @@ export default function Dashboard() {
     fetchLeads()
     const interval = setInterval(fetchLeads, 30000)
     return () => clearInterval(interval)
-  }, [supabaseClient, mounted])
+  }, [mounted])
 
   if (!mounted) return null
 
-  // ✅ FIXED: Typed parameters
   const getPriorityStyle = (priority: string) => {
     switch (priority) {
       case 'RED': return 'bg-red-50 border-red-500 shadow-red-200'
@@ -78,6 +81,40 @@ export default function Dashboard() {
       case 'RED': return `🔴 EMERGENCY (${painLevel}/10)`
       case 'YELLOW': return `🟡 URGENT (${painLevel}/10)`
       default: return `🟢 ROUTINE (${painLevel}/10)`
+    }
+  }
+
+  const filteredLeads = leads.filter((lead) => {
+    const normalizedQuery = query.trim().toLowerCase()
+    const matchesQuery =
+      normalizedQuery.length === 0
+        ? true
+        : lead.full_name.toLowerCase().includes(normalizedQuery) ||
+          lead.phone.toLowerCase().includes(normalizedQuery) ||
+          lead.service.toLowerCase().includes(normalizedQuery)
+    const matchesStatus = statusFilter === 'all' ? true : (lead.status ?? 'new') === statusFilter
+    const matchesSource = sourceFilter === 'all' ? true : (lead.source ?? 'web') === sourceFilter
+    const matchesPriority = priorityFilter === 'all' ? true : lead.priority === priorityFilter
+
+    return matchesQuery && matchesStatus && matchesSource && matchesPriority
+  })
+
+  const updateLeadStatus = async (id: string, status: LeadStatus) => {
+    setUpdatingId(id)
+    try {
+      const response = await fetch('/api/leads', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, status }),
+      })
+      const payload = await response.json()
+      if (!response.ok) {
+        return
+      }
+
+      setLeads((current) => current.map((lead) => (lead.id === id ? payload.data : lead)))
+    } finally {
+      setUpdatingId(null)
     }
   }
 
@@ -132,6 +169,45 @@ export default function Dashboard() {
           <div className="p-6 border-b border-gray-200 bg-gradient-to-r from-gray-50 to-gray-100">
             <h2 className="text-2xl font-bold text-gray-900">Latest Leads</h2>
             <p className="text-gray-600 text-sm">Auto-refreshes every 30 seconds</p>
+            <div className="mt-4 grid gap-3 lg:grid-cols-4">
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search name, phone, service"
+                className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
+              />
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as 'all' | LeadStatus)}
+                className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
+              >
+                <option value="all">All statuses</option>
+                {statusOptions.map((status) => (
+                  <option key={status} value={status}>
+                    {statusLabel[status]}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={sourceFilter}
+                onChange={(e) => setSourceFilter(e.target.value as 'all' | 'web' | 'reception')}
+                className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
+              >
+                <option value="all">All sources</option>
+                <option value="web">Web</option>
+                <option value="reception">Reception</option>
+              </select>
+              <select
+                value={priorityFilter}
+                onChange={(e) => setPriorityFilter(e.target.value as 'all' | 'RED' | 'YELLOW' | 'GREEN')}
+                className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
+              >
+                <option value="all">All priority</option>
+                <option value="RED">RED</option>
+                <option value="YELLOW">YELLOW</option>
+                <option value="GREEN">GREEN</option>
+              </select>
+            </div>
           </div>
 
           {loading ? (
@@ -139,7 +215,7 @@ export default function Dashboard() {
               <div className="inline-block animate-spin rounded-full h-12 w-12 border-b-2 border-teal-600"></div>
               <p className="mt-4 text-gray-600">Loading leads...</p>
             </div>
-          ) : leads.length === 0 ? (
+          ) : filteredLeads.length === 0 ? (
             <div className="p-12 text-center">
               <div className="text-6xl mb-4">📭</div>
               <h3 className="text-2xl font-bold text-gray-600 mb-2">No leads yet</h3>
@@ -147,7 +223,7 @@ export default function Dashboard() {
             </div>
           ) : (
             <div className="divide-y divide-gray-200 max-h-[70vh] overflow-y-auto">
-              {leads.slice(0, 20).map((lead) => (
+              {filteredLeads.slice(0, 50).map((lead) => (
                 <div
                   key={lead.id}
                   className={`p-6 hover:shadow-md transition-all ${getPriorityStyle(lead.priority)}`}
@@ -184,8 +260,32 @@ export default function Dashboard() {
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="text-gray-500">📧 Email:</span>
-                      <span className="font-mono text-xs">{lead.email}</span>
+                      <span className="font-mono text-xs">{lead.email || 'N/A'}</span>
                     </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-gray-500">📥 Source:</span>
+                      <span className="font-semibold uppercase">{lead.source ?? 'web'}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-gray-500">📌 Status:</span>
+                      <span className="font-semibold">{statusLabel[lead.status ?? 'new']}</span>
+                    </div>
+                  </div>
+                  {lead.notes ? <p className="mb-4 rounded-lg bg-white/70 p-3 text-sm text-gray-700">📝 {lead.notes}</p> : null}
+                  <div className="mb-4 flex flex-wrap items-center gap-2">
+                    <label className="text-sm text-gray-600">Update status:</label>
+                    <select
+                      value={lead.status ?? 'new'}
+                      onChange={(e) => updateLeadStatus(lead.id, e.target.value as LeadStatus)}
+                      className="rounded-md border border-gray-300 bg-white px-2 py-1 text-sm"
+                      disabled={updatingId === lead.id}
+                    >
+                      {statusOptions.map((status) => (
+                        <option key={status} value={status}>
+                          {statusLabel[status]}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
                   <div className="flex flex-col sm:flex-row gap-3 pt-4 border-t border-gray-200">

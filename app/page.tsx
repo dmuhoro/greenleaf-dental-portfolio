@@ -1,48 +1,29 @@
 'use client'
 
-import { useState, useMemo, useEffect } from 'react'
-import { createClient } from '@supabase/supabase-js'
+import { useState, useEffect } from 'react'
 
 // Force dynamic rendering for client-side only
 export const dynamic = 'force-dynamic'
 
 export default function Home() {
   const [formData, setFormData] = useState({
-  full_name: '',
-  phone: '',
-  email: '',
-  service: 'General Checkup',
-  preferred_date: ''
-})
-const [painLevel, setPainLevel] = useState(5)  // 👈 ADD THIS LINE
+    full_name: '',
+    phone: '',
+    email: '',
+    service: 'General Checkup',
+    preferred_date: ''
+  })
+  const [painLevel, setPainLevel] = useState(5)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [message, setMessage] = useState('')
   const [mounted, setMounted] = useState(false)
 
-  // ✅ ADD LINES 14-22 (NEW)
-  const [supabaseClient, setSupabaseClient] = useState(null as any)
 
-  useEffect(() => {
-    const initSupabase = async () => {
-      if (typeof window === 'undefined') return
-      const { createClient } = await import('@supabase/supabase-js')
-      const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-      const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-      if (supabaseUrl && supabaseKey) {
-        setSupabaseClient(createClient(supabaseUrl, supabaseKey))
-      }
-    }
-    initSupabase()
-  }, [])
-
-
-  // ✅ Mount check prevents hydration mismatch
   useEffect(() => {
     setMounted(true)
   }, [])
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
-    console.log('📝', e.target.name, '=', e.target.value)  // ← ADD THIS LINE
     setFormData({
       ...formData,
       [e.target.name]: e.target.value
@@ -52,30 +33,24 @@ const [painLevel, setPainLevel] = useState(5)  // 👈 ADD THIS LINE
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setIsSubmitting(true)
-    console.log('🚀 Supabase ready?', !!supabaseClient)
-    console.log('📤 Form data:', formData)
-
-    if (!supabaseClient) {
-      setMessage('❌ Supabase not configured. Contact support.')
-      setIsSubmitting(false)
-      return
-    }
 
     try {
-      const submitData = {
-  ...formData,
-  painLevel,  // 👈 ADD
-  priority: painLevel >= 8 ? 'RED' : painLevel >= 5 ? 'YELLOW' : 'GREEN'  // 👈 ADD
-}
+      const response = await fetch('/api/leads', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          ...formData,
+          painLevel,
+          source: 'web',
+          status: 'new',
+        }),
+      })
 
-const { data, error } = await supabaseClient
-  .from('leads')
-  .insert([submitData])
-
-
-         console.log('📥 Result:', { data, error })   // ✅ 3rd log HERE - NO RED ERROR
-
-      if (error) throw error
+      if (!response.ok) {
+        throw new Error('Failed to submit appointment')
+      }
 
       setMessage('✅ Appointment submitted! We\'ll contact you within 2 hours.')
       setFormData({
@@ -85,8 +60,7 @@ const { data, error } = await supabaseClient
         service: 'General Checkup',
         preferred_date: ''
       })
-    } catch (error) {
-      console.error('Submit error:', error)
+    } catch {
       setMessage('❌ Submission failed. Please try again.')
     } finally {
       setIsSubmitting(false)
@@ -226,7 +200,7 @@ const { data, error } = await supabaseClient
                 Book Your Appointment
               </h2>
               <p className="text-gray-600">
-                Fill out the form below and we'll contact you within 2 hours
+                Fill out the form below and we&apos;ll contact you within 2 hours
               </p>
             </div>
 
