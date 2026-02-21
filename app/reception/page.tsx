@@ -167,33 +167,35 @@ export default function ReceptionPage() {
   async function updateLead(id: string, status: LeadStatus, notes?: string | null) {
     setUpdatingId(id)
     setError('')
-    const supabase = getBrowserSupabaseClient()
-    const {
-      data: { session },
-    } = await supabase.auth.getSession()
-    if (!session) {
-      router.replace('/login?next=/reception')
-      return
-    }
+    try {
+      const supabase = getBrowserSupabaseClient()
+      const {
+        data: { session },
+      } = await supabase.auth.getSession()
+      if (!session) {
+        router.replace('/login?next=/reception')
+        return
+      }
 
-    const res = await fetch('/api/leads', {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${session.access_token}`,
-      },
-      body: JSON.stringify({ id, status, notes }),
-    })
+      const res = await fetch('/api/leads', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ id, status, notes }),
+      })
 
-    const payload = await res.json()
-    if (!res.ok) {
-      setError(payload.error ?? 'Failed to update status')
+      const payload = await res.json()
+      if (!res.ok) {
+        setError(payload.error ?? 'Failed to update status')
+        return
+      }
+
+      setLeads((current) => current.map((lead) => (lead.id === id ? payload.data : lead)))
+    } finally {
       setUpdatingId(null)
-      return
     }
-
-    setLeads((current) => current.map((lead) => (lead.id === id ? payload.data : lead)))
-    setUpdatingId(null)
   }
 
   const filteredLeads = useMemo(() => {

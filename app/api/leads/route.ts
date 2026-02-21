@@ -121,6 +121,17 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: 'Insufficient permissions.' }, { status: 403 })
       }
       clinicId = staff.profile.clinic_id
+    } else {
+      // Single-clinic MVP default routing for public web bookings.
+      const defaultClinicId = process.env.DEFAULT_CLINIC_ID ?? process.env.NEXT_PUBLIC_DEFAULT_CLINIC_ID
+      const clinicIdCheck = z.string().uuid().safeParse(defaultClinicId)
+      if (!clinicIdCheck.success) {
+        return NextResponse.json(
+          { error: 'Server is missing DEFAULT_CLINIC_ID configuration.' },
+          { status: 500 }
+        )
+      }
+      clinicId = clinicIdCheck.data
     }
 
     const rowWithExtendedFields = {
@@ -137,8 +148,6 @@ export async function POST(request: NextRequest) {
       clinic_id: clinicId,
     }
 
-    let insertError: string | null = null
-
     const { data: extendedData, error: extendedError } = await supabase
       .from('leads')
       .insert([rowWithExtendedFields])
@@ -149,39 +158,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ data: extendedData }, { status: 201 })
     }
 
-    insertError = extendedError.message
-
-    if (isReceptionSubmission) {
-      return NextResponse.json(
-        { error: extendedError.message },
-        { status: 400 }
-      )
-    }
-
-    const { data: fallbackData, error: fallbackError } = await supabase
-      .from('leads')
-      .insert([
-        {
-          full_name: input.full_name,
-          phone: input.phone,
-          email: input.email || '',
-          service: input.service,
-          preferred_date: input.preferred_date || null,
-          painLevel: input.painLevel,
-          priority: getPriority(input.painLevel),
-        },
-      ])
-      .select('*')
-      .single()
-
-    if (fallbackError) {
-      return NextResponse.json(
-        { error: fallbackError.message, details: insertError },
-        { status: 400 }
-      )
-    }
-
-    return NextResponse.json({ data: fallbackData, warning: insertError }, { status: 201 })
+    return NextResponse.json({ error: extendedError.message }, { status: 400 })
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : 'Failed to create lead.' },
