@@ -1,6 +1,8 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import { useRouter } from 'next/navigation'
+import { getBrowserSupabaseClient } from '@/app/lib/supabase-browser'
 
 type LeadStatus = 'new' | 'contacted' | 'scheduled' | 'arrived' | 'no_show' | 'cancelled' | 'completed'
 
@@ -31,9 +33,11 @@ const statusLabel: Record<LeadStatus, string> = {
 }
 
 export default function Dashboard() {
+  const router = useRouter()
   const [leads, setLeads] = useState<Lead[]>([])
   const [loading, setLoading] = useState(true)
   const [mounted, setMounted] = useState(false)
+  const [authReady, setAuthReady] = useState(false)
   const [updatingId, setUpdatingId] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | LeadStatus>('all')
@@ -45,13 +49,33 @@ export default function Dashboard() {
   }, [])
 
   useEffect(() => {
-    if (!mounted) return
+    if (!mounted || !authReady) return
 
-    const fetchLeads = async () => {
+    const fetchLeads = async (silent = false) => {
       try {
-        const response = await fetch('/api/leads', { cache: 'no-store' })
+        if (!silent) setLoading(true)
+        const supabase = getBrowserSupabaseClient()
+        const {
+          data: { session },
+        } = await supabase.auth.getSession()
+
+        if (!session) {
+          router.replace('/login?next=/dashboard')
+          return
+        }
+
+        const response = await fetch('/api/leads', {
+          cache: 'no-store',
+          headers: {
+            Authorization: `Bearer ${session.access_token}`,
+          },
+        })
         const payload = await response.json()
         if (!response.ok) {
+          if (response.status === 401) {
+            router.replace('/login?next=/dashboard')
+            return
+          }
           throw new Error(payload.error ?? 'Failed to fetch leads')
         }
         setLeads((payload.data || []) as Lead[])
@@ -62,9 +86,25 @@ export default function Dashboard() {
     }
 
     fetchLeads()
-    const interval = setInterval(fetchLeads, 30000)
+    const interval = setInterval(() => fetchLeads(true), 30000)
     return () => clearInterval(interval)
-  }, [mounted])
+  }, [mounted, authReady, router])
+
+  useEffect(() => {
+    if (!mounted) return
+    const checkSession = async () => {
+      const supabase = getBrowserSupabaseClient()
+      const {
+        data: { session },
+      } = await supabase.auth.getSession()
+      if (!session) {
+        router.replace('/login?next=/dashboard')
+        return
+      }
+      setAuthReady(true)
+    }
+    checkSession()
+  }, [mounted, router])
 
   if (!mounted) return null
 
@@ -99,12 +139,53 @@ export default function Dashboard() {
     return matchesQuery && matchesStatus && matchesSource && matchesPriority
   })
 
+  const kpis = (() => {
+    const today = new Date()
+    const isToday = (dateStr: string) => {
+      const d = new Date(dateStr)
+      return (
+        d.getFullYear() === today.getFullYear() &&
+        d.getMonth() === today.getMonth() &&
+        d.getDate() === today.getDate()
+      )
+    }
+
+    const activeQueue = leads.filter(
+      (l) => !['completed', 'cancelled'].includes(l.status ?? 'new')
+    ).length
+
+    const completedToday = leads.filter(
+      (l) => (l.status ?? 'new') === 'completed' && isToday(l.created_at)
+    ).length
+
+    const noShowCount = leads.filter((l) => (l.status ?? 'new') === 'no_show').length
+    const resolvedCount = leads.filter((l) =>
+      ['arrived', 'completed', 'no_show'].includes(l.status ?? 'new')
+    ).length
+
+    const noShowRate = resolvedCount === 0 ? 0 : (noShowCount / resolvedCount) * 100
+
+    return { activeQueue, completedToday, noShowRate }
+  })()
+
   const updateLeadStatus = async (id: string, status: LeadStatus) => {
     setUpdatingId(id)
     try {
+      const supabase = getBrowserSupabaseClient()
+      const {
+        data: { session },
+      } = await supabase.auth.getSession()
+      if (!session) {
+        router.replace('/login?next=/dashboard')
+        return
+      }
+
       const response = await fetch('/api/leads', {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
         body: JSON.stringify({ id, status }),
       })
       const payload = await response.json()
@@ -130,8 +211,21 @@ export default function Dashboard() {
               </h1>
               <p className="text-gray-600 mt-2">Priority leads - Call RED first</p>
             </div>
-            <div className="text-2xl font-bold">
-              {leads.length} {leads.length === 1 ? 'lead' : 'leads'}
+            <div className="flex items-center gap-3">
+              <div className="text-2xl font-bold">
+                {leads.length} {leads.length === 1 ? 'lead' : 'leads'}
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  const supabase = getBrowserSupabaseClient()
+                  await supabase.auth.signOut()
+                  router.replace('/login')
+                }}
+                className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 hover:bg-gray-100"
+              >
+                Sign out
+              </button>
             </div>
           </div>
         </div>
@@ -161,6 +255,21 @@ export default function Dashboard() {
             </h3>
             <p className="text-gray-600">ROUTINE</p>
             <p className="text-sm text-green-600 font-semibold mt-1">Next Week</p>
+          </div>
+        </div>
+
+        <div className="grid md:grid-cols-3 gap-6 mb-8">
+          <div className="bg-white rounded-2xl p-6 shadow-xl border border-gray-200">
+            <p className="text-sm text-gray-500">Active Queue</p>
+            <p className="text-3xl font-bold text-blue-700">{kpis.activeQueue}</p>
+          </div>
+          <div className="bg-white rounded-2xl p-6 shadow-xl border border-gray-200">
+            <p className="text-sm text-gray-500">Completed Today</p>
+            <p className="text-3xl font-bold text-green-700">{kpis.completedToday}</p>
+          </div>
+          <div className="bg-white rounded-2xl p-6 shadow-xl border border-gray-200">
+            <p className="text-sm text-gray-500">No-show Rate</p>
+            <p className="text-3xl font-bold text-red-700">{kpis.noShowRate.toFixed(1)}%</p>
           </div>
         </div>
 

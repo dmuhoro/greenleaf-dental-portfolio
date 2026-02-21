@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 
-import { getSupabaseClient } from '@/app/lib/supabase'
+import { getSupabaseClient, getSupabaseClientWithToken } from '@/app/lib/supabase'
 
 const statusValues = ['new', 'contacted', 'scheduled', 'arrived', 'no_show', 'cancelled', 'completed'] as const
 const sourceValues = ['web', 'reception'] as const
@@ -30,14 +30,59 @@ function getPriority(painLevel: number) {
   return 'GREEN'
 }
 
-export async function GET() {
+type StaffProfile = {
+  clinic_id: string
+  role: 'owner' | 'dentist' | 'reception'
+}
+
+function getAccessToken(request: NextRequest) {
+  const header = request.headers.get('authorization')
+  if (!header || !header.startsWith('Bearer ')) return null
+  return header.slice('Bearer '.length).trim()
+}
+
+async function getAuthenticatedStaff(request: NextRequest): Promise<{
+  supabase: ReturnType<typeof getSupabaseClientWithToken>
+  profile: StaffProfile
+} | null> {
+  const accessToken = getAccessToken(request)
+  if (!accessToken) return null
+
+  const authClient = getSupabaseClientWithToken(accessToken)
+  const {
+    data: { user },
+    error: userError,
+  } = await authClient.auth.getUser()
+
+  if (userError || !user) return null
+
+  const { data: profile, error: profileError } = await authClient
+    .from('staff_profiles')
+    .select('clinic_id, role')
+    .eq('user_id', user.id)
+    .single()
+
+  if (profileError || !profile) return null
+
+  return {
+    supabase: authClient,
+    profile: profile as StaffProfile,
+  }
+}
+
+export async function GET(request: NextRequest) {
   try {
-    const supabase = getSupabaseClient()
-    const { data, error } = await supabase
+    const staff = await getAuthenticatedStaff(request)
+    if (!staff) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
+
+    const { data, error } = await staff.supabase
       .from('leads')
       .select('*')
+      .eq('clinic_id', staff.profile.clinic_id)
       .order('created_at', { ascending: false })
-      .limit(50)
+      .limit(100)
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 400 })
@@ -64,6 +109,20 @@ export async function POST(request: NextRequest) {
     const input = parsed.data
     const supabase = getSupabaseClient()
 
+    const isReceptionSubmission = (input.source ?? 'web') === 'reception'
+    let clinicId: string | null = null
+
+    if (isReceptionSubmission) {
+      const staff = await getAuthenticatedStaff(request)
+      if (!staff) {
+        return NextResponse.json({ error: 'Unauthorized reception submission.' }, { status: 401 })
+      }
+      if (!['owner', 'dentist', 'reception'].includes(staff.profile.role)) {
+        return NextResponse.json({ error: 'Insufficient permissions.' }, { status: 403 })
+      }
+      clinicId = staff.profile.clinic_id
+    }
+
     const rowWithExtendedFields = {
       full_name: input.full_name,
       phone: input.phone,
@@ -75,6 +134,7 @@ export async function POST(request: NextRequest) {
       source: input.source ?? 'web',
       status: input.status ?? 'new',
       notes: input.notes || null,
+      clinic_id: clinicId,
     }
 
     let insertError: string | null = null
@@ -90,6 +150,13 @@ export async function POST(request: NextRequest) {
     }
 
     insertError = extendedError.message
+
+    if (isReceptionSubmission) {
+      return NextResponse.json(
+        { error: extendedError.message },
+        { status: 400 }
+      )
+    }
 
     const { data: fallbackData, error: fallbackError } = await supabase
       .from('leads')
@@ -125,6 +192,11 @@ export async function POST(request: NextRequest) {
 
 export async function PATCH(request: NextRequest) {
   try {
+    const staff = await getAuthenticatedStaff(request)
+    if (!staff) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
+
     const body = await request.json()
     const parsed = updateLeadSchema.safeParse(body)
 
@@ -133,7 +205,7 @@ export async function PATCH(request: NextRequest) {
     }
 
     const { id, status, notes } = parsed.data
-    const supabase = getSupabaseClient()
+    const supabase = staff.supabase
 
     const payload: Record<string, unknown> = { status }
     if (notes !== undefined) {
@@ -144,6 +216,7 @@ export async function PATCH(request: NextRequest) {
       .from('leads')
       .update(payload)
       .eq('id', id)
+      .eq('clinic_id', staff.profile.clinic_id)
       .select('*')
       .single()
 
