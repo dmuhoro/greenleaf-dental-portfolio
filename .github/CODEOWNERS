@@ -1,0 +1,9 @@
+# Default ownership
+* @dmuhoro
+
+# Critical runtime and data access paths
+app/api/** @dmuhoro
+supabase/migrations/** @dmuhoro
+
+# Delivery pipelines
+.github/workflows/** @dmuhoro
