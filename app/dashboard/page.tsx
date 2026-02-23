@@ -212,6 +212,13 @@ export default function Dashboard() {
               <p className="text-gray-600 mt-2">Priority leads - Call RED first</p>
             </div>
             <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => router.push('/dashboard/reports')}
+                className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 hover:bg-gray-100"
+              >
+                Reports
+              </button>
               <div className="text-2xl font-bold">
                 {leads.length} {leads.length === 1 ? 'lead' : 'leads'}
               </div>

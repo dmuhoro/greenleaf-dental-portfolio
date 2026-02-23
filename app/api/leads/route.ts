@@ -117,7 +117,7 @@ export async function POST(request: NextRequest) {
       if (!staff) {
         return NextResponse.json({ error: 'Unauthorized reception submission.' }, { status: 401 })
       }
-      if (!['owner', 'dentist', 'reception'].includes(staff.profile.role)) {
+      if (!['owner', 'reception'].includes(staff.profile.role)) {
         return NextResponse.json({ error: 'Insufficient permissions.' }, { status: 403 })
       }
       clinicId = staff.profile.clinic_id
@@ -184,8 +184,15 @@ export async function PATCH(request: NextRequest) {
     const { id, status, notes } = parsed.data
     const supabase = staff.supabase
 
+    if (staff.profile.role === 'dentist' && notes !== undefined) {
+      return NextResponse.json(
+        { error: 'Dentist role can only update lead status.' },
+        { status: 403 }
+      )
+    }
+
     const payload: Record<string, unknown> = { status }
-    if (notes !== undefined) {
+    if (notes !== undefined && staff.profile.role !== 'dentist') {
       payload.notes = notes || null
     }
 
