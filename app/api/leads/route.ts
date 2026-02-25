@@ -35,10 +35,46 @@ type StaffProfile = {
   role: 'owner' | 'dentist' | 'reception'
 }
 
+const WEB_RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000
+const WEB_RATE_LIMIT_MAX_REQUESTS = 12
+const webSubmissionHits = new Map<string, { count: number; windowStart: number }>()
+
 function getAccessToken(request: NextRequest) {
   const header = request.headers.get('authorization')
   if (!header || !header.startsWith('Bearer ')) return null
   return header.slice('Bearer '.length).trim()
+}
+
+function getClientIp(request: NextRequest) {
+  const forwardedFor = request.headers.get('x-forwarded-for')
+  if (forwardedFor) {
+    const first = forwardedFor.split(',')[0]?.trim()
+    if (first) return first
+  }
+
+  const realIp = request.headers.get('x-real-ip')
+  if (realIp) return realIp
+
+  return 'unknown'
+}
+
+function isRateLimitedForWebSubmission(request: NextRequest) {
+  const now = Date.now()
+  const ip = getClientIp(request)
+  const current = webSubmissionHits.get(ip)
+
+  if (!current || now - current.windowStart > WEB_RATE_LIMIT_WINDOW_MS) {
+    webSubmissionHits.set(ip, { count: 1, windowStart: now })
+    return false
+  }
+
+  if (current.count >= WEB_RATE_LIMIT_MAX_REQUESTS) {
+    return true
+  }
+
+  current.count += 1
+  webSubmissionHits.set(ip, current)
+  return false
 }
 
 async function getAuthenticatedStaff(request: NextRequest): Promise<{
@@ -122,6 +158,13 @@ export async function POST(request: NextRequest) {
       }
       clinicId = staff.profile.clinic_id
     } else {
+      if (isRateLimitedForWebSubmission(request)) {
+        return NextResponse.json(
+          { error: 'Too many booking attempts. Please try again shortly.' },
+          { status: 429 }
+        )
+      }
+
       // Single-clinic MVP default routing for public web bookings.
       const defaultClinicId = process.env.DEFAULT_CLINIC_ID ?? process.env.NEXT_PUBLIC_DEFAULT_CLINIC_ID
       const clinicIdCheck = z.string().uuid().safeParse(defaultClinicId)

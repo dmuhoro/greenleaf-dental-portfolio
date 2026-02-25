@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 
 import { getBrowserSupabaseClient } from '@/app/lib/supabase-browser'
@@ -23,7 +23,16 @@ type Lead = {
 }
 
 type RangeKey = '7d' | '30d'
-const REPORT_NOW_TS = Date.now()
+type ReportResponse = {
+  range: RangeKey
+  rows: Lead[]
+  metrics: {
+    byStatus: Record<LeadStatus, number>
+    noShowRate: number
+    completionRate: number
+    total: number
+  }
+}
 
 function toCsv(rows: Lead[]) {
   const header = ['created_at', 'full_name', 'phone', 'email', 'service', 'status', 'priority', 'source', 'notes']
@@ -54,13 +63,28 @@ function toCsv(rows: Lead[]) {
 export default function ReportsPage() {
   const router = useRouter()
   const [loading, setLoading] = useState(true)
-  const [authorized, setAuthorized] = useState(false)
+  const [error, setError] = useState('')
   const [leads, setLeads] = useState<Lead[]>([])
   const [range, setRange] = useState<RangeKey>('7d')
+  const [totals, setTotals] = useState<ReportResponse['metrics']>({
+    byStatus: {
+      new: 0,
+      contacted: 0,
+      scheduled: 0,
+      arrived: 0,
+      no_show: 0,
+      cancelled: 0,
+      completed: 0,
+    },
+    noShowRate: 0,
+    completionRate: 0,
+    total: 0,
+  })
 
   useEffect(() => {
-    const init = async () => {
+    const loadReports = async () => {
       setLoading(true)
+      setError('')
       const supabase = getBrowserSupabaseClient()
       const {
         data: { session },
@@ -71,79 +95,40 @@ export default function ReportsPage() {
         return
       }
 
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
-
-      if (!user) {
-        router.replace('/login?next=/dashboard/reports')
-        return
-      }
-
-      const { data: profile } = await supabase
-        .from('staff_profiles')
-        .select('role')
-        .eq('user_id', user.id)
-        .single()
-
-      if (!profile || profile.role !== 'owner') {
-        router.replace('/dashboard')
-        return
-      }
-
-      setAuthorized(true)
-
-      const res = await fetch('/api/leads', {
+      const res = await fetch(`/api/reports?range=${range}`, {
         headers: {
           Authorization: `Bearer ${session.access_token}`,
         },
         cache: 'no-store',
       })
-      const payload = await res.json()
+
+      const payload = (await res.json()) as ReportResponse | { error: string }
+
       if (!res.ok) {
-        setLeads([])
+        if (res.status === 401) {
+          router.replace('/login?next=/dashboard/reports')
+          return
+        }
+        if (res.status === 403) {
+          router.replace('/dashboard')
+          return
+        }
+        setError((payload as { error: string }).error || 'Failed to load reports.')
         setLoading(false)
         return
       }
 
-      setLeads(payload.data ?? [])
+      const typed = payload as ReportResponse
+      setLeads(typed.rows)
+      setTotals(typed.metrics)
       setLoading(false)
     }
 
-    init()
-  }, [router])
-
-  const filteredLeads = useMemo(() => {
-    const days = range === '7d' ? 7 : 30
-    const start = REPORT_NOW_TS - days * 24 * 60 * 60 * 1000
-
-    return leads.filter((lead) => new Date(lead.created_at).getTime() >= start)
-  }, [leads, range])
-
-  const totals = useMemo(() => {
-    const byStatus: Record<LeadStatus, number> = {
-      new: 0,
-      contacted: 0,
-      scheduled: 0,
-      arrived: 0,
-      no_show: 0,
-      cancelled: 0,
-      completed: 0,
-    }
-
-    for (const lead of filteredLeads) {
-      byStatus[lead.status ?? 'new'] += 1
-    }
-
-    const resolved = byStatus.completed + byStatus.no_show + byStatus.arrived
-    const noShowRate = resolved === 0 ? 0 : (byStatus.no_show / resolved) * 100
-    const completionRate = resolved === 0 ? 0 : (byStatus.completed / resolved) * 100
-
-    return { byStatus, noShowRate, completionRate }
-  }, [filteredLeads])
+    loadReports()
+  }, [router, range])
 
   const exportCsv = () => {
-    const csv = toCsv(filteredLeads)
+    const csv = toCsv(leads)
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
@@ -155,10 +140,6 @@ export default function ReportsPage() {
 
   if (loading) {
     return <div className="min-h-screen p-8 text-center text-gray-600">Loading reports...</div>
-  }
-
-  if (!authorized) {
-    return null
   }
 
   return (
@@ -194,7 +175,9 @@ export default function ReportsPage() {
           </div>
         </div>
 
-        <div className="grid gap-4 md:grid-cols-4">
+          {error ? <p className="mb-4 text-sm text-red-600">{error}</p> : null}
+
+          <div className="grid gap-4 md:grid-cols-4">
           <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
             <p className="text-sm text-gray-500">New</p>
             <p className="text-2xl font-bold text-gray-900">{totals.byStatus.new}</p>
@@ -225,7 +208,7 @@ export default function ReportsPage() {
           </div>
           <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
             <p className="text-sm text-gray-500">Total Leads ({range})</p>
-            <p className="text-2xl font-bold text-gray-900">{filteredLeads.length}</p>
+            <p className="text-2xl font-bold text-gray-900">{totals.total}</p>
           </div>
         </div>
 
@@ -241,7 +224,7 @@ export default function ReportsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
-              {filteredLeads.map((lead) => (
+              {leads.map((lead) => (
                 <tr key={lead.id}>
                   <td className="px-4 py-3 text-gray-700">{new Date(lead.created_at).toLocaleDateString()}</td>
                   <td className="px-4 py-3 text-gray-900">{lead.full_name}</td>
