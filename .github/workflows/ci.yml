@@ -27,3 +27,5 @@ jobs:
       run: npx --yes jest --watch=false
     - name: Run build
       run: npm run build
+      env:
+        NODE_ENV: production

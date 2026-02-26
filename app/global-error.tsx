@@ -1,7 +1,5 @@
 'use client'
 
-import { useEffect } from 'react'
-
 export default function GlobalError({
   error,
   reset,
@@ -9,11 +7,6 @@ export default function GlobalError({
   error: Error & { digest?: string }
   reset: () => void
 }) {
-  useEffect(() => {
-    // Log to console for now; replace with error reporting later.
-    console.error(error)
-  }, [error])
-
   return (
     <html lang="en">
       <body className="min-h-screen bg-gray-50 text-gray-900">
