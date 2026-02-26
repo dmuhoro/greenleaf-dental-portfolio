@@ -8,6 +8,8 @@ on:
 jobs:
   quality:
     runs-on: ubuntu-latest
+    env:
+      NODE_ENV: development
     concurrency:
       group: ci-${{ github.ref }}
       cancel-in-progress: true
@@ -24,6 +26,6 @@ jobs:
     - name: Run lint
       run: npm run lint
     - name: Run tests
-      run: npm test -- --watch=false
+      run: npx --yes jest --watch=false
     - name: Run build
       run: npm run build
