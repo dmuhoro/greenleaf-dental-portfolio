@@ -8,8 +8,6 @@ on:
 jobs:
   quality:
     runs-on: ubuntu-latest
-    env:
-      NODE_ENV: development
     concurrency:
       group: ci-${{ github.ref }}
       cancel-in-progress: true
