@@ -1,12 +1,15 @@
 'use client'
+import Link from 'next/link'
 
 export default function GlobalError({
-  error,
+  error: _error,
   reset,
 }: {
   error: Error & { digest?: string }
   reset: () => void
 }) {
+  void _error
+
   return (
     <div className="min-h-screen bg-gray-50 text-gray-900">
       <div className="mx-auto flex min-h-screen max-w-xl flex-col items-center justify-center gap-4 px-6 text-center">
@@ -21,9 +24,9 @@ export default function GlobalError({
           >
             Try again
           </button>
-          <a className="rounded-lg border border-gray-300 px-4 py-2" href="/">
+          <Link className="rounded-lg border border-gray-300 px-4 py-2" href="/">
             Go home
-          </a>
+          </Link>
         </div>
       </div>
     </div>

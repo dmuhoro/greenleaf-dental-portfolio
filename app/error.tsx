@@ -1,12 +1,15 @@
 'use client'
+import Link from 'next/link'
 
 export default function ErrorPage({
-  error,
+  error: _error,
   reset,
 }: {
   error: Error & { digest?: string }
   reset: () => void
 }) {
+  void _error
+
   return (
     <div className="mx-auto flex min-h-[60vh] max-w-xl flex-col items-center justify-center gap-4 px-6 text-center">
       <h1 className="text-2xl font-semibold">This page hit an error</h1>
@@ -18,9 +21,9 @@ export default function ErrorPage({
         >
           Retry
         </button>
-        <a className="rounded-lg border border-gray-300 px-4 py-2" href="/dashboard">
+        <Link className="rounded-lg border border-gray-300 px-4 py-2" href="/dashboard">
           Back to dashboard
-        </a>
+        </Link>
       </div>
     </div>
   )
