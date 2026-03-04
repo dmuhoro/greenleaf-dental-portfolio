@@ -35,6 +35,18 @@ type StaffProfile = {
   role: 'owner' | 'dentist' | 'reception'
 }
 
+type LeadEventType = 'lead_created' | 'status_change' | 'note_updated'
+
+type LeadEventInsert = {
+  lead_id: string
+  clinic_id: string
+  actor_id: string
+  actor_role: StaffProfile['role']
+  event_type: LeadEventType
+  old_value: Record<string, unknown> | null
+  new_value: Record<string, unknown> | null
+}
+
 const WEB_RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000
 const WEB_RATE_LIMIT_MAX_REQUESTS = 12
 const webSubmissionHits = new Map<string, { count: number; windowStart: number }>()
@@ -80,6 +92,7 @@ function isRateLimitedForWebSubmission(request: NextRequest) {
 async function getAuthenticatedStaff(request: NextRequest): Promise<{
   supabase: ReturnType<typeof getSupabaseClientWithToken>
   profile: StaffProfile
+  userId: string
 } | null> {
   const accessToken = getAccessToken(request)
   if (!accessToken) return null
@@ -103,7 +116,16 @@ async function getAuthenticatedStaff(request: NextRequest): Promise<{
   return {
     supabase: authClient,
     profile: profile as StaffProfile,
+    userId: user.id,
   }
+}
+
+async function insertLeadEvents(
+  supabase: ReturnType<typeof getSupabaseClientWithToken>,
+  events: LeadEventInsert[]
+) {
+  if (events.length === 0) return
+  await supabase.from('lead_events').insert(events)
 }
 
 export async function GET(request: NextRequest) {
@@ -124,7 +146,18 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: error.message }, { status: 400 })
     }
 
-    return NextResponse.json({ data: data ?? [] })
+    const { data: events, error: eventsError } = await staff.supabase
+      .from('lead_events')
+      .select('*')
+      .eq('clinic_id', staff.profile.clinic_id)
+      .order('created_at', { ascending: false })
+      .limit(500)
+
+    if (eventsError) {
+      return NextResponse.json({ error: eventsError.message }, { status: 400 })
+    }
+
+    return NextResponse.json({ data: data ?? [], events: events ?? [] })
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : 'Failed to load leads.' },
@@ -147,16 +180,17 @@ export async function POST(request: NextRequest) {
 
     const isReceptionSubmission = (input.source ?? 'web') === 'reception'
     let clinicId: string | null = null
+    let receptionStaff: Awaited<ReturnType<typeof getAuthenticatedStaff>> | null = null
 
     if (isReceptionSubmission) {
-      const staff = await getAuthenticatedStaff(request)
-      if (!staff) {
+      receptionStaff = await getAuthenticatedStaff(request)
+      if (!receptionStaff) {
         return NextResponse.json({ error: 'Unauthorized reception submission.' }, { status: 401 })
       }
-      if (!['owner', 'reception'].includes(staff.profile.role)) {
+      if (!['owner', 'reception'].includes(receptionStaff.profile.role)) {
         return NextResponse.json({ error: 'Insufficient permissions.' }, { status: 403 })
       }
-      clinicId = staff.profile.clinic_id
+      clinicId = receptionStaff.profile.clinic_id
     } else {
       if (isRateLimitedForWebSubmission(request)) {
         return NextResponse.json(
@@ -198,6 +232,20 @@ export async function POST(request: NextRequest) {
       .single()
 
     if (!extendedError) {
+      if (receptionStaff) {
+        await insertLeadEvents(receptionStaff.supabase, [
+          {
+            lead_id: extendedData.id,
+            clinic_id: receptionStaff.profile.clinic_id,
+            actor_id: receptionStaff.userId,
+            actor_role: receptionStaff.profile.role,
+            event_type: 'lead_created',
+            old_value: null,
+            new_value: { status: extendedData.status ?? 'new' },
+          },
+        ])
+      }
+
       return NextResponse.json({ data: extendedData }, { status: 201 })
     }
 
@@ -234,6 +282,17 @@ export async function PATCH(request: NextRequest) {
       )
     }
 
+    const { data: existingLead, error: existingLeadError } = await supabase
+      .from('leads')
+      .select('id, status, notes')
+      .eq('id', id)
+      .eq('clinic_id', staff.profile.clinic_id)
+      .single()
+
+    if (existingLeadError || !existingLead) {
+      return NextResponse.json({ error: 'Lead not found.' }, { status: 404 })
+    }
+
     const payload: Record<string, unknown> = { status }
     if (notes !== undefined && staff.profile.role !== 'dentist') {
       payload.notes = notes || null
@@ -250,6 +309,35 @@ export async function PATCH(request: NextRequest) {
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 400 })
     }
+
+    const events: LeadEventInsert[] = []
+    if (existingLead.status !== data.status) {
+      events.push({
+        lead_id: data.id,
+        clinic_id: staff.profile.clinic_id,
+        actor_id: staff.userId,
+        actor_role: staff.profile.role,
+        event_type: 'status_change',
+        old_value: { status: existingLead.status ?? 'new' },
+        new_value: { status: data.status ?? 'new' },
+      })
+    }
+    if (notes !== undefined && staff.profile.role !== 'dentist') {
+      const previousNotes = existingLead.notes ?? null
+      const nextNotes = data.notes ?? null
+      if (previousNotes !== nextNotes) {
+        events.push({
+          lead_id: data.id,
+          clinic_id: staff.profile.clinic_id,
+          actor_id: staff.userId,
+          actor_role: staff.profile.role,
+          event_type: 'note_updated',
+          old_value: { notes: previousNotes },
+          new_value: { notes: nextNotes },
+        })
+      }
+    }
+    await insertLeadEvents(supabase, events)
 
     return NextResponse.json({ data })
   } catch (error) {
