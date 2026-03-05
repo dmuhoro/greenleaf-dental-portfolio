@@ -1,6 +1,8 @@
 'use client'
 
 import { FormEvent, useEffect, useMemo, useState } from 'react'
+import { useRouter } from 'next/navigation'
+import { getBrowserSupabaseClient } from '@/app/lib/supabase-browser'
 
 type LeadStatus = 'new' | 'contacted' | 'scheduled' | 'arrived' | 'no_show' | 'cancelled' | 'completed'
 
@@ -31,10 +33,12 @@ const statusLabel: Record<LeadStatus, string> = {
 }
 
 export default function ReceptionPage() {
+  const router = useRouter()
   const [leads, setLeads] = useState<Lead[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [updatingId, setUpdatingId] = useState<string | null>(null)
+  const [authReady, setAuthReady] = useState(false)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
   const [query, setQuery] = useState('')
@@ -51,12 +55,31 @@ export default function ReceptionPage() {
   })
 
   async function loadLeads() {
+    if (!authReady) return
     setLoading(true)
     setError('')
     try {
-      const res = await fetch('/api/leads', { cache: 'no-store' })
+      const supabase = getBrowserSupabaseClient()
+      const {
+        data: { session },
+      } = await supabase.auth.getSession()
+      if (!session) {
+        router.replace('/login?next=/reception')
+        return
+      }
+
+      const res = await fetch('/api/leads', {
+        cache: 'no-store',
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+        },
+      })
       const payload = await res.json()
       if (!res.ok) {
+        if (res.status === 401) {
+          router.replace('/login?next=/reception')
+          return
+        }
         throw new Error(payload.error ?? 'Failed to load leads')
       }
       setLeads(payload.data ?? [])
@@ -68,8 +91,25 @@ export default function ReceptionPage() {
   }
 
   useEffect(() => {
+    const checkSession = async () => {
+      const supabase = getBrowserSupabaseClient()
+      const {
+        data: { session },
+      } = await supabase.auth.getSession()
+      if (!session) {
+        router.replace('/login?next=/reception')
+        return
+      }
+      setAuthReady(true)
+    }
+    checkSession()
+  }, [router])
+
+  useEffect(() => {
+    if (!authReady) return
     loadLeads()
-  }, [])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authReady])
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -78,9 +118,21 @@ export default function ReceptionPage() {
     setSuccess('')
 
     try {
+      const supabase = getBrowserSupabaseClient()
+      const {
+        data: { session },
+      } = await supabase.auth.getSession()
+      if (!session) {
+        router.replace('/login?next=/reception')
+        return
+      }
+
       const res = await fetch('/api/leads', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
         body: JSON.stringify({
           ...form,
           source: 'reception',
@@ -115,21 +167,35 @@ export default function ReceptionPage() {
   async function updateLead(id: string, status: LeadStatus, notes?: string | null) {
     setUpdatingId(id)
     setError('')
-    const res = await fetch('/api/leads', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, status, notes }),
-    })
+    try {
+      const supabase = getBrowserSupabaseClient()
+      const {
+        data: { session },
+      } = await supabase.auth.getSession()
+      if (!session) {
+        router.replace('/login?next=/reception')
+        return
+      }
 
-    const payload = await res.json()
-    if (!res.ok) {
-      setError(payload.error ?? 'Failed to update status')
+      const res = await fetch('/api/leads', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ id, status, notes }),
+      })
+
+      const payload = await res.json()
+      if (!res.ok) {
+        setError(payload.error ?? 'Failed to update status')
+        return
+      }
+
+      setLeads((current) => current.map((lead) => (lead.id === id ? payload.data : lead)))
+    } finally {
       setUpdatingId(null)
-      return
     }
-
-    setLeads((current) => current.map((lead) => (lead.id === id ? payload.data : lead)))
-    setUpdatingId(null)
   }
 
   const filteredLeads = useMemo(() => {
@@ -159,8 +225,23 @@ export default function ReceptionPage() {
     <div className="min-h-screen bg-gray-50 py-8">
       <div className="mx-auto grid w-full max-w-7xl gap-8 px-4 lg:grid-cols-[1fr_1.3fr]">
         <section className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
-          <h1 className="text-2xl font-bold text-gray-900">Reception Intake</h1>
-          <p className="mt-2 text-sm text-gray-600">Capture walk-ins, phone calls, and update appointment progress.</p>
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h1 className="text-2xl font-bold text-gray-900">Reception Intake</h1>
+              <p className="mt-2 text-sm text-gray-600">Capture walk-ins, phone calls, and update appointment progress.</p>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                const supabase = getBrowserSupabaseClient()
+                await supabase.auth.signOut()
+                router.replace('/login')
+              }}
+              className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 hover:bg-gray-100"
+            >
+              Sign out
+            </button>
+          </div>
 
           <form className="mt-6 space-y-4" onSubmit={handleSubmit}>
             <input

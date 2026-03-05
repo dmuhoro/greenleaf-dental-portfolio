@@ -9,6 +9,8 @@ const config = {
   coverageProvider: 'v8',
   testEnvironment: 'jsdom',
   setupFilesAfterEnv: ['<rootDir>/jest.setup.js'],
+  modulePathIgnorePatterns: ['<rootDir>/.next/'],
+  haste: { enableSymlinks: false },
   moduleNameMapper: {  // ✅ FIXED: was moduleNameMapping
     '^@/(.*)$': '<rootDir>/src/$1',
   },

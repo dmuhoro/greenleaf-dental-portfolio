@@ -1,6 +1,8 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import { useRouter } from 'next/navigation'
+import { getBrowserSupabaseClient } from '@/app/lib/supabase-browser'
 
 type LeadStatus = 'new' | 'contacted' | 'scheduled' | 'arrived' | 'no_show' | 'cancelled' | 'completed'
 
@@ -19,6 +21,16 @@ interface Lead {
   created_at: string
 }
 
+interface LeadEvent {
+  id: string
+  lead_id: string
+  actor_role: 'owner' | 'dentist' | 'reception'
+  event_type: 'lead_created' | 'status_change' | 'note_updated'
+  old_value: { status?: LeadStatus; notes?: string | null } | null
+  new_value: { status?: LeadStatus; notes?: string | null } | null
+  created_at: string
+}
+
 const statusOptions: LeadStatus[] = ['new', 'contacted', 'scheduled', 'arrived', 'no_show', 'cancelled', 'completed']
 const statusLabel: Record<LeadStatus, string> = {
   new: 'New',
@@ -31,9 +43,12 @@ const statusLabel: Record<LeadStatus, string> = {
 }
 
 export default function Dashboard() {
+  const router = useRouter()
   const [leads, setLeads] = useState<Lead[]>([])
+  const [events, setEvents] = useState<LeadEvent[]>([])
   const [loading, setLoading] = useState(true)
   const [mounted, setMounted] = useState(false)
+  const [authReady, setAuthReady] = useState(false)
   const [updatingId, setUpdatingId] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | LeadStatus>('all')
@@ -45,16 +60,37 @@ export default function Dashboard() {
   }, [])
 
   useEffect(() => {
-    if (!mounted) return
+    if (!mounted || !authReady) return
 
-    const fetchLeads = async () => {
+    const fetchLeads = async (silent = false) => {
       try {
-        const response = await fetch('/api/leads', { cache: 'no-store' })
+        if (!silent) setLoading(true)
+        const supabase = getBrowserSupabaseClient()
+        const {
+          data: { session },
+        } = await supabase.auth.getSession()
+
+        if (!session) {
+          router.replace('/login?next=/dashboard')
+          return
+        }
+
+        const response = await fetch('/api/leads', {
+          cache: 'no-store',
+          headers: {
+            Authorization: `Bearer ${session.access_token}`,
+          },
+        })
         const payload = await response.json()
         if (!response.ok) {
+          if (response.status === 401) {
+            router.replace('/login?next=/dashboard')
+            return
+          }
           throw new Error(payload.error ?? 'Failed to fetch leads')
         }
         setLeads((payload.data || []) as Lead[])
+        setEvents((payload.events || []) as LeadEvent[])
       } catch {
       } finally {
         setLoading(false)
@@ -62,9 +98,25 @@ export default function Dashboard() {
     }
 
     fetchLeads()
-    const interval = setInterval(fetchLeads, 30000)
+    const interval = setInterval(() => fetchLeads(true), 30000)
     return () => clearInterval(interval)
-  }, [mounted])
+  }, [mounted, authReady, router])
+
+  useEffect(() => {
+    if (!mounted) return
+    const checkSession = async () => {
+      const supabase = getBrowserSupabaseClient()
+      const {
+        data: { session },
+      } = await supabase.auth.getSession()
+      if (!session) {
+        router.replace('/login?next=/dashboard')
+        return
+      }
+      setAuthReady(true)
+    }
+    checkSession()
+  }, [mounted, router])
 
   if (!mounted) return null
 
@@ -99,12 +151,79 @@ export default function Dashboard() {
     return matchesQuery && matchesStatus && matchesSource && matchesPriority
   })
 
+  const eventsByLead = events.reduce<Record<string, LeadEvent[]>>((acc, event) => {
+    if (!acc[event.lead_id]) acc[event.lead_id] = []
+    acc[event.lead_id].push(event)
+    return acc
+  }, {})
+
+  const kpis = (() => {
+    const activeQueue = leads.filter(
+      (l) => !['completed', 'cancelled'].includes(l.status ?? 'new')
+    ).length
+
+    const noShowCount = leads.filter((l) => (l.status ?? 'new') === 'no_show').length
+    const resolvedCount = leads.filter((l) =>
+      ['arrived', 'completed', 'no_show'].includes(l.status ?? 'new')
+    ).length
+
+    const noShowRate = resolvedCount === 0 ? 0 : (noShowCount / resolvedCount) * 100
+
+    const firstContactHours = leads
+      .map((lead) => {
+        const leadEvents = eventsByLead[lead.id] ?? []
+        const firstContact = leadEvents
+          .filter(
+            (event) =>
+              event.event_type === 'status_change' &&
+              ['contacted', 'scheduled', 'arrived', 'completed'].includes(event.new_value?.status ?? '')
+          )
+          .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())[0]
+
+        if (!firstContact) return null
+
+        const createdAt = new Date(lead.created_at).getTime()
+        const contactedAt = new Date(firstContact.created_at).getTime()
+        if (Number.isNaN(createdAt) || Number.isNaN(contactedAt) || contactedAt < createdAt) return null
+        return (contactedAt - createdAt) / (1000 * 60 * 60)
+      })
+      .filter((hours): hours is number => hours !== null)
+
+    const avgFirstContactHours =
+      firstContactHours.length === 0
+        ? 0
+        : firstContactHours.reduce((sum, current) => sum + current, 0) / firstContactHours.length
+
+    return { activeQueue, noShowRate, avgFirstContactHours }
+  })()
+
+  const getEventLabel = (event: LeadEvent) => {
+    if (event.event_type === 'lead_created') return 'Lead created'
+    if (event.event_type === 'note_updated') return 'Notes updated'
+
+    const oldStatus = event.old_value?.status ? statusLabel[event.old_value.status] : 'Unknown'
+    const newStatus = event.new_value?.status ? statusLabel[event.new_value.status] : 'Unknown'
+    return `Status: ${oldStatus} -> ${newStatus}`
+  }
+
   const updateLeadStatus = async (id: string, status: LeadStatus) => {
     setUpdatingId(id)
     try {
+      const supabase = getBrowserSupabaseClient()
+      const {
+        data: { session },
+      } = await supabase.auth.getSession()
+      if (!session) {
+        router.replace('/login?next=/dashboard')
+        return
+      }
+
       const response = await fetch('/api/leads', {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
         body: JSON.stringify({ id, status }),
       })
       const payload = await response.json()
@@ -130,8 +249,28 @@ export default function Dashboard() {
               </h1>
               <p className="text-gray-600 mt-2">Priority leads - Call RED first</p>
             </div>
-            <div className="text-2xl font-bold">
-              {leads.length} {leads.length === 1 ? 'lead' : 'leads'}
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => router.push('/dashboard/reports')}
+                className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 hover:bg-gray-100"
+              >
+                Reports
+              </button>
+              <div className="text-2xl font-bold">
+                {leads.length} {leads.length === 1 ? 'lead' : 'leads'}
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  const supabase = getBrowserSupabaseClient()
+                  await supabase.auth.signOut()
+                  router.replace('/login')
+                }}
+                className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 hover:bg-gray-100"
+              >
+                Sign out
+              </button>
             </div>
           </div>
         </div>
@@ -161,6 +300,21 @@ export default function Dashboard() {
             </h3>
             <p className="text-gray-600">ROUTINE</p>
             <p className="text-sm text-green-600 font-semibold mt-1">Next Week</p>
+          </div>
+        </div>
+
+        <div className="grid md:grid-cols-3 gap-6 mb-8">
+          <div className="bg-white rounded-2xl p-6 shadow-xl border border-gray-200">
+            <p className="text-sm text-gray-500">Active Queue</p>
+            <p className="text-3xl font-bold text-blue-700">{kpis.activeQueue}</p>
+          </div>
+          <div className="bg-white rounded-2xl p-6 shadow-xl border border-gray-200">
+            <p className="text-sm text-gray-500">Time to First Contact</p>
+            <p className="text-3xl font-bold text-indigo-700">{kpis.avgFirstContactHours.toFixed(1)}h</p>
+          </div>
+          <div className="bg-white rounded-2xl p-6 shadow-xl border border-gray-200">
+            <p className="text-sm text-gray-500">No-show Rate</p>
+            <p className="text-3xl font-bold text-red-700">{kpis.noShowRate.toFixed(1)}%</p>
           </div>
         </div>
 
@@ -272,6 +426,17 @@ export default function Dashboard() {
                     </div>
                   </div>
                   {lead.notes ? <p className="mb-4 rounded-lg bg-white/70 p-3 text-sm text-gray-700">📝 {lead.notes}</p> : null}
+                  <div className="mb-4 rounded-lg bg-white/70 p-3">
+                    <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">Activity timeline</p>
+                    {(eventsByLead[lead.id] ?? []).slice(0, 4).map((event) => (
+                      <p key={event.id} className="mb-1 text-xs text-gray-700 last:mb-0">
+                        {new Date(event.created_at).toLocaleString()} • {event.actor_role} • {getEventLabel(event)}
+                      </p>
+                    ))}
+                    {(eventsByLead[lead.id] ?? []).length === 0 ? (
+                      <p className="text-xs text-gray-500">No events yet</p>
+                    ) : null}
+                  </div>
                   <div className="mb-4 flex flex-wrap items-center gap-2">
                     <label className="text-sm text-gray-600">Update status:</label>
                     <select
