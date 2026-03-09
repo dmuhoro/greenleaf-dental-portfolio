@@ -47,6 +47,14 @@ type LeadEventInsert = {
   new_value: Record<string, unknown> | null
 }
 
+function normalizeLeadRecord(row: Record<string, unknown>) {
+  const painLevel = row.painLevel ?? row.painlevel ?? row['Pain level']
+  return {
+    ...row,
+    painLevel,
+  }
+}
+
 const WEB_RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000
 const WEB_RATE_LIMIT_MAX_REQUESTS = 12
 const webSubmissionHits = new Map<string, { count: number; windowStart: number }>()
@@ -157,7 +165,10 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: eventsError.message }, { status: 400 })
     }
 
-    return NextResponse.json({ data: data ?? [], events: events ?? [] })
+    return NextResponse.json({
+      data: (data ?? []).map((row) => normalizeLeadRecord(row as Record<string, unknown>)),
+      events: events ?? [],
+    })
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : 'Failed to load leads.' },
@@ -217,7 +228,7 @@ export async function POST(request: NextRequest) {
       email: input.email || '',
       service: input.service,
       preferred_date: input.preferred_date || null,
-      painLevel: input.painLevel,
+      painlevel: input.painLevel,
       priority: getPriority(input.painLevel),
       source: input.source ?? 'web',
       status: input.status ?? 'new',
@@ -246,7 +257,10 @@ export async function POST(request: NextRequest) {
         ])
       }
 
-      return NextResponse.json({ data: extendedData }, { status: 201 })
+      return NextResponse.json(
+        { data: normalizeLeadRecord(extendedData as unknown as Record<string, unknown>) },
+        { status: 201 }
+      )
     }
 
     return NextResponse.json({ error: extendedError.message }, { status: 400 })
@@ -339,7 +353,9 @@ export async function PATCH(request: NextRequest) {
     }
     await insertLeadEvents(supabase, events)
 
-    return NextResponse.json({ data })
+    return NextResponse.json({
+      data: normalizeLeadRecord(data as unknown as Record<string, unknown>),
+    })
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : 'Failed to update lead.' },

@@ -54,9 +54,9 @@ export default function ReceptionPage() {
     notes: '',
   })
 
-  async function loadLeads() {
+  async function loadLeads(silent = false) {
     if (!authReady) return
-    setLoading(true)
+    if (!silent) setLoading(true)
     setError('')
     try {
       const supabase = getBrowserSupabaseClient()
@@ -108,6 +108,10 @@ export default function ReceptionPage() {
   useEffect(() => {
     if (!authReady) return
     loadLeads()
+    const interval = setInterval(() => {
+      loadLeads(true)
+    }, 30000)
+    return () => clearInterval(interval)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authReady])
 
@@ -322,7 +326,9 @@ export default function ReceptionPage() {
             <span className="rounded-full bg-red-100 px-3 py-1 text-sm text-red-700">RED: {stats.red}</span>
             <span className="rounded-full bg-blue-100 px-3 py-1 text-sm text-blue-700">Active: {stats.waiting}</span>
             <button
-              onClick={loadLeads}
+              onClick={() => {
+                loadLeads()
+              }}
               className="ml-auto rounded-lg border border-gray-300 px-3 py-1 text-sm text-gray-700 hover:bg-gray-100"
             >
               Refresh

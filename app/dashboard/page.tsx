@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { getBrowserSupabaseClient } from '@/app/lib/supabase-browser'
 
 type LeadStatus = 'new' | 'contacted' | 'scheduled' | 'arrived' | 'no_show' | 'cancelled' | 'completed'
+type StaffRole = 'owner' | 'dentist' | 'reception'
 
 interface Lead {
   id: string
@@ -49,6 +50,7 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true)
   const [mounted, setMounted] = useState(false)
   const [authReady, setAuthReady] = useState(false)
+  const [staffRole, setStaffRole] = useState<StaffRole | null>(null)
   const [updatingId, setUpdatingId] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | LeadStatus>('all')
@@ -112,6 +114,16 @@ export default function Dashboard() {
       if (!session) {
         router.replace('/login?next=/dashboard')
         return
+      }
+
+      const { data: profile } = await supabase
+        .from('staff_profiles')
+        .select('role')
+        .eq('user_id', session.user.id)
+        .single()
+
+      if (profile?.role) {
+        setStaffRole(profile.role as StaffRole)
       }
       setAuthReady(true)
     }
@@ -195,6 +207,28 @@ export default function Dashboard() {
         : firstContactHours.reduce((sum, current) => sum + current, 0) / firstContactHours.length
 
     return { activeQueue, noShowRate, avgFirstContactHours }
+  })()
+
+  const ownerInsights = (() => {
+    const total = leads.length
+    const webLeads = leads.filter((lead) => (lead.source ?? 'web') === 'web').length
+    const receptionLeads = leads.filter((lead) => (lead.source ?? 'web') === 'reception').length
+    const completed = leads.filter((lead) => (lead.status ?? 'new') === 'completed').length
+    const conversionRate = total === 0 ? 0 : (completed / total) * 100
+    const statusChangesByReception = events.filter(
+      (event) => event.event_type === 'status_change' && event.actor_role === 'reception'
+    ).length
+    const statusChangesByDentist = events.filter(
+      (event) => event.event_type === 'status_change' && event.actor_role === 'dentist'
+    ).length
+
+    return {
+      webLeads,
+      receptionLeads,
+      conversionRate,
+      statusChangesByReception,
+      statusChangesByDentist,
+    }
   })()
 
   const getEventLabel = (event: LeadEvent) => {
@@ -317,6 +351,35 @@ export default function Dashboard() {
             <p className="text-3xl font-bold text-red-700">{kpis.noShowRate.toFixed(1)}%</p>
           </div>
         </div>
+
+        {staffRole === 'owner' ? (
+          <div className="mb-8 rounded-2xl border border-indigo-200 bg-indigo-50 p-6 shadow-sm">
+            <h2 className="text-xl font-bold text-indigo-900">Owner Insights</h2>
+            <p className="mt-1 text-sm text-indigo-700">Weekly business snapshot for operational decisions.</p>
+            <div className="mt-4 grid gap-4 md:grid-cols-2 lg:grid-cols-5">
+              <div className="rounded-xl border border-indigo-100 bg-white p-4">
+                <p className="text-xs uppercase tracking-wide text-gray-500">Web Leads</p>
+                <p className="text-2xl font-bold text-indigo-700">{ownerInsights.webLeads}</p>
+              </div>
+              <div className="rounded-xl border border-indigo-100 bg-white p-4">
+                <p className="text-xs uppercase tracking-wide text-gray-500">Reception Leads</p>
+                <p className="text-2xl font-bold text-indigo-700">{ownerInsights.receptionLeads}</p>
+              </div>
+              <div className="rounded-xl border border-indigo-100 bg-white p-4">
+                <p className="text-xs uppercase tracking-wide text-gray-500">Completion Rate</p>
+                <p className="text-2xl font-bold text-indigo-700">{ownerInsights.conversionRate.toFixed(1)}%</p>
+              </div>
+              <div className="rounded-xl border border-indigo-100 bg-white p-4">
+                <p className="text-xs uppercase tracking-wide text-gray-500">Reception Status Updates</p>
+                <p className="text-2xl font-bold text-indigo-700">{ownerInsights.statusChangesByReception}</p>
+              </div>
+              <div className="rounded-xl border border-indigo-100 bg-white p-4">
+                <p className="text-xs uppercase tracking-wide text-gray-500">Dentist Status Updates</p>
+                <p className="text-2xl font-bold text-indigo-700">{ownerInsights.statusChangesByDentist}</p>
+              </div>
+            </div>
+          </div>
+        ) : null}
 
         {/* Leads List */}
         <div className="bg-white rounded-2xl shadow-xl border border-gray-200 overflow-hidden">
