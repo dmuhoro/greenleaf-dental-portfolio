@@ -20,6 +20,7 @@ interface Lead {
   source?: 'web' | 'reception'
   notes?: string | null
   created_at: string
+  paid_total?: number
 }
 
 interface LeadEvent {
@@ -120,7 +121,8 @@ export default function Dashboard() {
         .from('staff_profiles')
         .select('role')
         .eq('user_id', session.user.id)
-        .single()
+        .limit(1)
+        .maybeSingle()
 
       if (profile?.role) {
         setStaffRole(profile.role as StaffRole)
@@ -145,6 +147,19 @@ export default function Dashboard() {
       case 'RED': return `🔴 EMERGENCY (${painLevel}/10)`
       case 'YELLOW': return `🟡 URGENT (${painLevel}/10)`
       default: return `🟢 ROUTINE (${painLevel}/10)`
+    }
+  }
+
+  const getStatusBadge = (status: LeadStatus) => {
+    switch (status) {
+      case 'new': return 'bg-slate-100 text-slate-800'
+      case 'contacted': return 'bg-indigo-100 text-indigo-800'
+      case 'scheduled': return 'bg-sky-100 text-sky-800'
+      case 'arrived': return 'bg-emerald-100 text-emerald-800'
+      case 'completed': return 'bg-emerald-200 text-emerald-900'
+      case 'no_show': return 'bg-rose-100 text-rose-800'
+      case 'cancelled': return 'bg-gray-200 text-gray-800'
+      default: return 'bg-gray-100 text-gray-800'
     }
   }
 
@@ -284,13 +299,60 @@ export default function Dashboard() {
               <p className="text-gray-600 mt-2">Priority leads - Call RED first</p>
             </div>
             <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => router.push('/dashboard/reports')}
-                className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 hover:bg-gray-100"
-              >
-                Reports
-              </button>
+              {staffRole === 'owner' || staffRole === 'dentist' ? (
+                <button
+                  type="button"
+                  onClick={() => router.push('/dashboard/schedules')}
+                  className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 hover:bg-gray-100"
+                >
+                  Availability
+                </button>
+              ) : null}
+              {staffRole === 'owner' ? (
+                <button
+                  type="button"
+                  onClick={() => router.push('/dashboard/ledger')}
+                  className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 hover:bg-gray-100"
+                >
+                  Ledger
+                </button>
+              ) : null}
+              {staffRole === 'owner' ? (
+                <button
+                  type="button"
+                  onClick={() => router.push('/dashboard/invoices')}
+                  className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 hover:bg-gray-100"
+                >
+                  Invoices
+                </button>
+              ) : null}
+              {staffRole === 'owner' ? (
+                <button
+                  type="button"
+                  onClick={() => router.push('/dashboard/treatments')}
+                  className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 hover:bg-gray-100"
+                >
+                  Treatments
+                </button>
+              ) : null}
+              {staffRole === 'owner' ? (
+                <button
+                  type="button"
+                  onClick={() => router.push('/dashboard/reminders')}
+                  className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 hover:bg-gray-100"
+                >
+                  Reminders
+                </button>
+              ) : null}
+              {staffRole === 'owner' ? (
+                <button
+                  type="button"
+                  onClick={() => router.push('/dashboard/reports')}
+                  className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 hover:bg-gray-100"
+                >
+                  Reports
+                </button>
+              ) : null}
               <div className="text-2xl font-bold">
                 {leads.length} {leads.length === 1 ? 'lead' : 'leads'}
               </div>
@@ -391,12 +453,12 @@ export default function Dashboard() {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search name, phone, service"
-                className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 placeholder:text-gray-500"
               />
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value as 'all' | LeadStatus)}
-                className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900"
               >
                 <option value="all">All statuses</option>
                 {statusOptions.map((status) => (
@@ -408,7 +470,7 @@ export default function Dashboard() {
               <select
                 value={sourceFilter}
                 onChange={(e) => setSourceFilter(e.target.value as 'all' | 'web' | 'reception')}
-                className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900"
               >
                 <option value="all">All sources</option>
                 <option value="web">Web</option>
@@ -417,7 +479,7 @@ export default function Dashboard() {
               <select
                 value={priorityFilter}
                 onChange={(e) => setPriorityFilter(e.target.value as 'all' | 'RED' | 'YELLOW' | 'GREEN')}
-                className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900"
               >
                 <option value="all">All priority</option>
                 <option value="RED">RED</option>
@@ -466,26 +528,61 @@ export default function Dashboard() {
 
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 text-sm mb-4">
                     <div className="flex items-center gap-2">
-                      <span className="text-gray-500">🦷 Service:</span>
-                      <span className="font-semibold">{lead.service}</span>
+                      <span className="rounded-full bg-white px-2 py-1 text-xs font-semibold uppercase text-gray-600 ring-1 ring-gray-200">
+                        Service
+                      </span>
+                      <span className="font-semibold text-gray-900">{lead.service}</span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="text-gray-500">📅 Date:</span>
-                      <span className="font-semibold">
+                      <span className="rounded-full bg-white px-2 py-1 text-xs font-semibold uppercase text-gray-600 ring-1 ring-gray-200">
+                        Date
+                      </span>
+                      <span className="font-semibold text-gray-900">
                         {lead.preferred_date ? new Date(lead.preferred_date).toLocaleDateString() : 'TBD'}
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="text-gray-500">📧 Email:</span>
-                      <span className="font-mono text-xs">{lead.email || 'N/A'}</span>
+                      <span className="rounded-full bg-white px-2 py-1 text-xs font-semibold uppercase text-gray-600 ring-1 ring-gray-200">
+                        Email
+                      </span>
+                      <span className="font-mono text-xs text-gray-900">{lead.email || 'N/A'}</span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="text-gray-500">📥 Source:</span>
-                      <span className="font-semibold uppercase">{lead.source ?? 'web'}</span>
+                      <span className="rounded-full bg-white px-2 py-1 text-xs font-semibold uppercase text-gray-600 ring-1 ring-gray-200">
+                        Source
+                      </span>
+                      <span className="font-semibold uppercase text-gray-900">{lead.source ?? 'web'}</span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="text-gray-500">📌 Status:</span>
-                      <span className="font-semibold">{statusLabel[lead.status ?? 'new']}</span>
+                      <span className="rounded-full bg-white px-2 py-1 text-xs font-semibold uppercase text-gray-600 ring-1 ring-gray-200">
+                        Status
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-1 text-xs font-semibold ${getStatusBadge(
+                          lead.status ?? 'new'
+                        )}`}
+                      >
+                        {statusLabel[lead.status ?? 'new']}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="rounded-full bg-white px-2 py-1 text-xs font-semibold uppercase text-gray-600 ring-1 ring-gray-200">
+                        Payment
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-1 text-xs font-semibold ${
+                          (lead.paid_total ?? 0) > 0
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {(lead.paid_total ?? 0) > 0
+                          ? `Paid: ${new Intl.NumberFormat('en-KE', {
+                              style: 'currency',
+                              currency: 'KES',
+                            }).format(lead.paid_total ?? 0)}`
+                          : 'Unpaid'}
+                      </span>
                     </div>
                   </div>
                   {lead.notes ? <p className="mb-4 rounded-lg bg-white/70 p-3 text-sm text-gray-700">📝 {lead.notes}</p> : null}
@@ -501,11 +598,11 @@ export default function Dashboard() {
                     ) : null}
                   </div>
                   <div className="mb-4 flex flex-wrap items-center gap-2">
-                    <label className="text-sm text-gray-600">Update status:</label>
+                    <label className="text-sm font-semibold text-gray-700">Update status:</label>
                     <select
                       value={lead.status ?? 'new'}
                       onChange={(e) => updateLeadStatus(lead.id, e.target.value as LeadStatus)}
-                      className="rounded-md border border-gray-300 bg-white px-2 py-1 text-sm"
+                      className="rounded-md border-2 border-gray-400 bg-white px-2 py-1 text-sm font-semibold text-gray-900 shadow-sm focus:border-blue-500 focus:outline-none"
                       disabled={updatingId === lead.id}
                     >
                       {statusOptions.map((status) => (

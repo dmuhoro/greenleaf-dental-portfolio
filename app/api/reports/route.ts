@@ -1,12 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 
-import { getSupabaseClientWithToken } from '@/app/lib/supabase'
-
-type StaffProfile = {
-  clinic_id: string
-  role: 'owner' | 'dentist' | 'reception'
-}
+import { getAuthenticatedStaff, requireRole } from '@/app/lib/auth'
 
 type LeadStatus = 'new' | 'contacted' | 'scheduled' | 'arrived' | 'no_show' | 'cancelled' | 'completed'
 
@@ -27,42 +22,9 @@ type Lead = {
 
 const querySchema = z.object({
   range: z.enum(['7d', '30d']).default('7d'),
+  clinic_id: z.string().uuid().optional(),
+  dentist_id: z.string().uuid().optional(),
 })
-
-function getAccessToken(request: NextRequest) {
-  const header = request.headers.get('authorization')
-  if (!header || !header.startsWith('Bearer ')) return null
-  return header.slice('Bearer '.length).trim()
-}
-
-async function getAuthenticatedStaff(request: NextRequest): Promise<{
-  supabase: ReturnType<typeof getSupabaseClientWithToken>
-  profile: StaffProfile
-} | null> {
-  const accessToken = getAccessToken(request)
-  if (!accessToken) return null
-
-  const authClient = getSupabaseClientWithToken(accessToken)
-  const {
-    data: { user },
-    error: userError,
-  } = await authClient.auth.getUser()
-
-  if (userError || !user) return null
-
-  const { data: profile, error: profileError } = await authClient
-    .from('staff_profiles')
-    .select('clinic_id, role')
-    .eq('user_id', user.id)
-    .single()
-
-  if (profileError || !profile) return null
-
-  return {
-    supabase: authClient,
-    profile: profile as StaffProfile,
-  }
-}
 
 export async function GET(request: NextRequest) {
   try {
@@ -71,29 +33,42 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
 
-    if (staff.profile.role !== 'owner') {
+    if (!requireRole(staff, ['owner'])) {
       return NextResponse.json({ error: 'Forbidden: owner role required.' }, { status: 403 })
     }
 
     const parsed = querySchema.safeParse({
       range: request.nextUrl.searchParams.get('range') || undefined,
+      clinic_id: request.nextUrl.searchParams.get('clinic_id') || undefined,
+      dentist_id: request.nextUrl.searchParams.get('dentist_id') || undefined,
     })
 
     if (!parsed.success) {
       return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 })
     }
 
+    const clinicId = parsed.data.clinic_id || staff.profile.clinic_id
+    if (clinicId !== staff.profile.clinic_id) {
+      return NextResponse.json({ error: 'Access denied to this clinic.' }, { status: 403 })
+    }
+
     const range = parsed.data.range
     const days = range === '7d' ? 7 : 30
     const sinceIso = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString()
 
-    const { data, error } = await staff.supabase
+    let query = staff.supabase
       .from('leads')
       .select('*')
-      .eq('clinic_id', staff.profile.clinic_id)
+      .eq('clinic_id', clinicId)
       .gte('created_at', sinceIso)
       .order('created_at', { ascending: false })
       .limit(1000)
+
+    if (parsed.data.dentist_id) {
+      query = query.eq('dentist_id', parsed.data.dentist_id)
+    }
+
+    const { data, error } = await query
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 400 })

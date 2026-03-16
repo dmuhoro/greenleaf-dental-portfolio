@@ -17,11 +17,39 @@ export default function Home() {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [message, setMessage] = useState('')
   const [mounted, setMounted] = useState(false)
+  const [activeTestimonial, setActiveTestimonial] = useState(0)
+
+  const testimonials = [
+    {
+      name: 'Sarah M.',
+      note: '“The booking was smooth and the reminders helped me show up on time. Great care.”',
+    },
+    {
+      name: 'Daniel K.',
+      note: '“Friendly staff, clear treatment plan, and I appreciated the follow‑up message.”',
+    },
+    {
+      name: 'James O.',
+      note: '“Clean clinic, professional team, and the check‑up felt easy.”',
+    },
+    {
+      name: 'Faith N.',
+      note: '“They explained everything clearly. The appointment ran right on schedule.”',
+    },
+  ]
 
 
   useEffect(() => {
     setMounted(true)
   }, [])
+
+  useEffect(() => {
+    if (!mounted) return
+    const id = setInterval(() => {
+      setActiveTestimonial((current) => (current + 1) % testimonials.length)
+    }, 6000)
+    return () => clearInterval(id)
+  }, [mounted, testimonials.length])
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     setFormData({
@@ -35,6 +63,12 @@ export default function Home() {
     setIsSubmitting(true)
 
     try {
+      const trimmedEmail = formData.email.trim()
+      if (trimmedEmail.length > 0 && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+        setMessage('❌ Please enter a valid email address, or leave it blank.')
+        return
+      }
+
       const response = await fetch('/api/leads', {
         method: 'POST',
         headers: {
@@ -42,6 +76,7 @@ export default function Home() {
         },
         body: JSON.stringify({
           ...formData,
+          email: trimmedEmail,
           painLevel,
           source: 'web',
           status: 'new',
@@ -49,7 +84,12 @@ export default function Home() {
       })
 
       if (!response.ok) {
-        throw new Error('Failed to submit appointment')
+        const payload = await response.json().catch(() => null)
+        const emailError = payload?.error?.fieldErrors?.email?.[0]
+        if (emailError) {
+          throw new Error('Please enter a valid email address, or leave it blank.')
+        }
+        throw new Error(payload?.error ?? 'Failed to submit appointment')
       }
 
       setMessage('✅ Appointment submitted! We\'ll contact you within 2 hours.')
@@ -60,8 +100,8 @@ export default function Home() {
         service: 'General Checkup',
         preferred_date: ''
       })
-    } catch {
-      setMessage('❌ Submission failed. Please try again.')
+    } catch (error) {
+      setMessage(`❌ ${error instanceof Error ? error.message : 'Submission failed. Please try again.'}`)
     } finally {
       setIsSubmitting(false)
     }
@@ -77,7 +117,7 @@ export default function Home() {
     <div className="min-h-screen bg-white">
       {/* Header */}
       <header className="bg-white shadow-sm sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex justify-between items-center">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center">
             <div className="text-4xl mr-2">🦷🌿</div>
             <div>
@@ -85,12 +125,20 @@ export default function Home() {
               <div className="text-xs text-teal-600 italic">For a beautiful healthy smile</div>
             </div>
           </div>
-          <button
-            onClick={scrollToBooking}
-            className="bg-teal-600 text-white px-6 py-2 rounded-lg font-semibold hover:bg-teal-700 transition-colors"
-          >
-            Book Now
-          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            <nav className="hidden items-center gap-4 text-sm font-semibold text-gray-700 sm:flex">
+              <a href="#services" className="hover:text-teal-700">Services</a>
+              <a href="/gallery" className="hover:text-teal-700">Gallery</a>
+              <a href="/testimonials" className="hover:text-teal-700">Testimonials</a>
+              <a href="#contact" className="hover:text-teal-700">Contact</a>
+            </nav>
+            <button
+              onClick={scrollToBooking}
+              className="bg-teal-600 text-white px-6 py-2 rounded-lg font-semibold hover:bg-teal-700 transition-colors"
+            >
+              Book Now
+            </button>
+          </div>
         </div>
       </header>
 
@@ -104,6 +152,17 @@ export default function Home() {
             <p className="text-xl md:text-2xl text-gray-700 mb-8 max-w-3xl mx-auto">
               For a beautiful healthy smile. Quality dental care in Eldoret - from routine checkups to braces.
             </p>
+            <div className="flex flex-wrap items-center justify-center gap-3 mb-8">
+              <span className="rounded-full bg-white px-4 py-2 text-sm font-semibold text-gray-700 shadow-sm">
+                10+ Years of Care
+              </span>
+              <span className="rounded-full bg-white px-4 py-2 text-sm font-semibold text-gray-700 shadow-sm">
+                4.8 ★ Google Reviews
+              </span>
+              <span className="rounded-full bg-white px-4 py-2 text-sm font-semibold text-gray-700 shadow-sm">
+                Same‑Day Appointments
+              </span>
+            </div>
             <div className="flex flex-col sm:flex-row gap-4 justify-center">
               <button
                 onClick={scrollToBooking}
@@ -123,7 +182,7 @@ export default function Home() {
       </section>
 
       {/* Services Section */}
-      <section className="py-20 bg-white">
+      <section id="services" className="py-20 bg-white">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <h2 className="text-4xl font-bold text-center text-gray-900 mb-12">
             Our Services
@@ -167,6 +226,58 @@ export default function Home() {
                 <p className="text-gray-600">{service.description}</p>
               </div>
             ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Testimonials Slider */}
+      <section className="bg-gradient-to-br from-teal-50 to-blue-50 py-16">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="text-center">
+            <h2 className="text-3xl md:text-4xl font-bold text-gray-900">What Patients Say</h2>
+            <p className="mt-3 text-gray-700">Real experiences from patients who trust our care.</p>
+          </div>
+
+          <div className="mt-10 rounded-2xl border border-teal-200 bg-white p-8 shadow-sm">
+            <p className="text-lg text-gray-800">{testimonials[activeTestimonial].note}</p>
+            <p className="mt-4 text-sm font-semibold text-teal-700">
+              — {testimonials[activeTestimonial].name}
+            </p>
+            <div className="mt-6 flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() =>
+                  setActiveTestimonial((current) =>
+                    current === 0 ? testimonials.length - 1 : current - 1
+                  )
+                }
+                className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50"
+              >
+                Prev
+              </button>
+              <div className="flex items-center gap-2">
+                {testimonials.map((_, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setActiveTestimonial(idx)}
+                    className={`h-2.5 w-2.5 rounded-full ${
+                      idx === activeTestimonial ? 'bg-teal-600' : 'bg-gray-300'
+                    }`}
+                    aria-label={`Go to testimonial ${idx + 1}`}
+                  />
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setActiveTestimonial((current) => (current + 1) % testimonials.length)
+                }
+                className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50"
+              >
+                Next
+              </button>
+            </div>
           </div>
         </div>
       </section>
@@ -247,17 +358,17 @@ export default function Home() {
 
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Email *
+                  Email (optional)
                 </label>
                 <input
                   type="email"
                   name="email"
                   value={formData.email}
                   onChange={handleChange}
-                  required
                   placeholder="john@example.com"
                   className="w-full rounded-lg border border-gray-300 bg-white px-4 py-3 text-gray-900 placeholder:text-gray-400 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500"
                 />
+                <p className="mt-1 text-xs text-gray-500">Used only for appointment confirmation.</p>
               </div>
 
               <div>
@@ -337,7 +448,7 @@ export default function Home() {
       </section>
 
       {/* Contact/Footer Section */}
-      <footer className="bg-gray-900 text-white py-12">
+      <footer id="contact" className="bg-gray-900 text-white py-12">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid md:grid-cols-3 gap-8">
             <div>
